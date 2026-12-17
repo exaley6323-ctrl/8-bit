@@ -133,24 +133,34 @@ bindTouch('btn-right', 'right');
 bindTouch('btn-a', 'a');
 bindTouch('btn-b', 'b');
 
-window.addEventListener('keydown', e => {
-  if (['ArrowLeft','ArrowRight','ArrowUp','Space'].includes(e.code)) e.preventDefault();
-  if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
-  if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
-  if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') keys.a = true;
-  if (e.code === 'ShiftLeft' || e.code === 'KeyX') keys.b = true;
-});
-window.addEventListener('keyup', e => {
-  if (['ArrowLeft','ArrowRight','ArrowUp','Space'].includes(e.code)) e.preventDefault();
-  if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
-  if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
-  if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') keys.a = false;
-  if (e.code === 'ShiftLeft' || e.code === 'KeyX') keys.b = false;
-});
-window.addEventListener('blur', () => {
+function handleKeyDown(e) {
+  const code = e.code;
+  if (['ArrowLeft','ArrowRight','ArrowUp','Space'].includes(code)) e.preventDefault();
+  if (code === 'ArrowLeft' || code === 'KeyA' || e.key === 'a') keys.left = true;
+  if (code === 'ArrowRight' || code === 'KeyD' || e.key === 'd') keys.right = true;
+  if (code === 'Space' || code === 'ArrowUp' || code === 'KeyW' || e.key === 'w') keys.a = true;
+  if (code === 'ShiftLeft' || code === 'KeyX') keys.b = true;
+}
+function handleKeyUp(e) {
+  const code = e.code;
+  if (['ArrowLeft','ArrowRight','ArrowUp','Space'].includes(code)) e.preventDefault();
+  if (code === 'ArrowLeft' || code === 'KeyA' || e.key === 'a') keys.left = false;
+  if (code === 'ArrowRight' || code === 'KeyD' || e.key === 'd') keys.right = false;
+  if (code === 'Space' || code === 'ArrowUp' || code === 'KeyW' || e.key === 'w') keys.a = false;
+  if (code === 'ShiftLeft' || code === 'KeyX') keys.b = false;
+  if (!keys.left && !keys.right && player) player.vx = 0;
+}
+window.addEventListener('keydown', handleKeyDown, true);
+document.addEventListener('keydown', handleKeyDown, true);
+window.addEventListener('keyup', handleKeyUp, true);
+document.addEventListener('keyup', handleKeyUp, true);
+function clearInput() {
   keys.left = keys.right = keys.a = keys.b = false;
+  if (player) player.vx = 0;
   document.querySelectorAll('.btn.active').forEach(el => el.classList.remove('active'));
-});
+}
+window.addEventListener('blur', clearInput);
+document.addEventListener('visibilitychange', () => { if (document.hidden) clearInput(); });
 
 function isSolid(tx, ty) {
   if (tx < 0 || tx >= lvl.W) return true;
@@ -342,9 +352,12 @@ function update(dt) {
       }
     }
     // Столкновение с игроком
-    if (e.alive && Math.abs(player.x - e.px) < 12 && Math.abs((player.y + player.h / 2) - (e.py + 8)) < (player.h / 2 + 6)) {
+    const overlapsEnemy = player.x < e.px + 16 && player.x + player.w > e.px &&
+      player.y < e.py + 16 && player.y + player.h > e.py;
+    if (e.alive && overlapsEnemy) {
       if (player.star > 0) { e.alive = false; addScore(200, e.px, e.py); audio.sfx('stomp'); }
-      else if (player.vy > 0 && player.y + player.h - e.py < 10) {
+      else if (player.vy > 0 && player.y + player.h - e.py < 9) {
+        player.y = e.py - player.h;
         player.vy = -210; audio.sfx('stomp');
         if (e.type === 'koopa' && !e.shell) { e.shell = true; e.vx = 0; addScore(100, e.px, e.py); }
         else if (e.shell && e.vx === 0) { e.vx = player.x < e.px ? 180 : -180; }
