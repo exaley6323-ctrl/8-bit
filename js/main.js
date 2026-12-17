@@ -242,7 +242,7 @@ function update(dt) {
   else player.vx *= Math.pow(0.001, dt);
 
   if (keys.a && player.onGround) {
-    player.vy = -318; // Уверенно берёт 4.3 тайла
+    player.vy = -360; // Достаточный запас высоты и времени для перепрыгивания высоких труб
     player.onGround = false;
     audio.sfx('jump');
   }
