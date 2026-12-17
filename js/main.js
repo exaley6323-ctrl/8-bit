@@ -50,7 +50,6 @@ function resize() {
   canvas.width = Math.ceil(w / scale);
   canvas.height = ROWS * TILE;
   ctx.imageSmoothingEnabled = false;
-  btnStartRot.classList.toggle('hidden', window.innerWidth > window.innerHeight && !rotated);
 }
 function toggleRotate() {
   rotated = !rotated;
@@ -90,9 +89,9 @@ function loadLevel(i, keepForm = true) {
   elWorld.textContent = lvl.id;
   const form = (keepForm && player) ? player.form : 0; // 0: small, 1: big, 2: fire
   player = {
-    x: 3 * TILE, y: (GROUND_Y - 2) * TILE, vx: 0, vy: 0,
-    w: 12, h: form > 0 ? 24 : 15, dir: 1, onGround: false,
-    form, inv: 0, star: 0, safeX: 3 * TILE, safeY: (GROUND_Y - 2) * TILE
+    x: 3 * TILE, y: GROUND_Y * TILE - (form > 0 ? 24 : 15), vx: 0, vy: 0,
+    w: 12, h: form > 0 ? 24 : 15, dir: 1, onGround: true,
+    form, inv: 0, star: 0, safeX: 3 * TILE, safeY: GROUND_Y * TILE - (form > 0 ? 24 : 15)
   };
   items = []; fireballs = []; particles = []; texts = [];
   lvl.enemies = lvl.enemies.map(e => ({
@@ -135,16 +134,22 @@ bindTouch('btn-a', 'a');
 bindTouch('btn-b', 'b');
 
 window.addEventListener('keydown', e => {
+  if (['ArrowLeft','ArrowRight','ArrowUp','Space'].includes(e.code)) e.preventDefault();
   if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
   if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
   if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') keys.a = true;
   if (e.code === 'ShiftLeft' || e.code === 'KeyX') keys.b = true;
 });
 window.addEventListener('keyup', e => {
+  if (['ArrowLeft','ArrowRight','ArrowUp','Space'].includes(e.code)) e.preventDefault();
   if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
   if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
   if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') keys.a = false;
   if (e.code === 'ShiftLeft' || e.code === 'KeyX') keys.b = false;
+});
+window.addEventListener('blur', () => {
+  keys.left = keys.right = keys.a = keys.b = false;
+  document.querySelectorAll('.btn.active').forEach(el => el.classList.remove('active'));
 });
 
 function isSolid(tx, ty) {
