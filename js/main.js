@@ -1,0 +1,533 @@
+import { TILE, buildSprites } from './sprites.js';
+import { audio } from './audio.js';
+import { buildLevel, ROWS, GROUND_Y } from './levels.js';
+
+const tg = window.Telegram?.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+
+const stage = document.getElementById('stage');
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const SPR = buildSprites();
+
+// HUD элементы
+const elScore = document.getElementById('h-score');
+const elHi = document.getElementById('h-hi');
+const elOvHi = document.getElementById('ov-hi');
+const elCoins = document.getElementById('h-coins');
+const elWorld = document.getElementById('h-world');
+const elLives = document.getElementById('h-lives');
+const overlay = document.getElementById('overlay');
+const ovTitle = document.getElementById('ov-title');
+const ovSub = document.getElementById('ov-sub');
+const btnStartRot = document.getElementById('btn-start-rot');
+
+let rotated = false;
+let hiScore = Number(localStorage.getItem('runner8bit_hiscore') || 0);
+
+function updateHiUI() {
+  const s = String(hiScore).padStart(6, '0');
+  elHi.textContent = s; elOvHi.textContent = s;
+}
+function saveHi(val) {
+  if (val <= hiScore) return;
+  hiScore = val;
+  updateHiUI();
+  localStorage.setItem('runner8bit_hiscore', String(hiScore));
+  try { tg?.CloudStorage?.setItem('runner8bit_hiscore', String(hiScore)); } catch {}
+}
+try {
+  tg?.CloudStorage?.getItem('runner8bit_hiscore', (err, val) => {
+    if (!err && val && Number(val) > hiScore) { hiScore = Number(val); updateHiUI(); }
+  });
+} catch {}
+updateHiUI();
+
+function resize() {
+  const w = rotated ? window.innerHeight : window.innerWidth;
+  const h = rotated ? window.innerWidth : window.innerHeight;
+  const scale = Math.max(1, Math.floor(h / (ROWS * TILE)));
+  canvas.width = Math.ceil(w / scale);
+  canvas.height = ROWS * TILE;
+  ctx.imageSmoothingEnabled = false;
+  btnStartRot.classList.toggle('hidden', window.innerWidth > window.innerHeight && !rotated);
+}
+function toggleRotate() {
+  rotated = !rotated;
+  stage.classList.toggle('rot90', rotated);
+  resize();
+}
+window.addEventListener('resize', resize);
+document.getElementById('btn-rot').onclick = toggleRotate;
+btnStartRot.onclick = toggleRotate;
+document.getElementById('btn-mute').onclick = (e) => {
+  e.target.textContent = audio.toggleMute() ? '🔇' : '🔊';
+};
+resize();
+
+// Состояние игры
+const keys = { left: false, right: false, a: false, b: false };
+let state = 'menu'; // menu | play | win | over
+let lvlIdx = 0, lvl = null, camX = 0;
+let score = 0, coins = 0, lives = 3;
+let player = null, items = [], fireballs = [], particles = [], texts = [], piranhas = [], boss = null;
+let animT = 0, fireCD = 0;
+
+function haptic(type = 'medium') {
+  try { tg?.HapticFeedback?.impactOccurred(type); } catch {}
+}
+
+function addScore(n, x, y) {
+  score += n;
+  saveHi(score);
+  elScore.textContent = String(score).padStart(6, '0');
+  if (x !== undefined) texts.push({ x, y, txt: `+${n}`, t: 0.7 });
+}
+
+function loadLevel(i, keepForm = true) {
+  lvlIdx = i;
+  lvl = buildLevel(i);
+  elWorld.textContent = lvl.id;
+  const form = (keepForm && player) ? player.form : 0; // 0: small, 1: big, 2: fire
+  player = {
+    x: 3 * TILE, y: (GROUND_Y - 2) * TILE, vx: 0, vy: 0,
+    w: 12, h: form > 0 ? 24 : 15, dir: 1, onGround: false,
+    form, inv: 0, star: 0, safeX: 3 * TILE, safeY: (GROUND_Y - 2) * TILE
+  };
+  items = []; fireballs = []; particles = []; texts = [];
+  lvl.enemies = lvl.enemies.map(e => ({
+    ...e, px: e.x * TILE, py: (e.y ?? (GROUND_Y - 1)) * TILE,
+    vx: e.type === 'flyer' ? -30 : -38, vy: 0, alive: true, shell: false, flat: 0, baseY: (e.y ?? 5) * TILE
+  }));
+  piranhas = lvl.pipes.filter(p => p.hasPiranha).map(p => ({
+    x: p.x * TILE + 8, topY: p.topY * TILE, offset: 18, state: 'wait', timer: 1.5
+  }));
+  boss = lvl.boss ? {
+    x: lvl.boss.x * TILE, y: lvl.boss.y * TILE, w: 28, h: 28,
+    hp: lvl.boss.hp, dir: -1, vx: -35, vy: 0, fireT: 1.8, alive: true
+  } : null;
+  camX = 0;
+  audio.setMusic(lvl.theme);
+}
+
+function startGame() {
+  audio.unlock();
+  score = 0; coins = 0; lives = 3;
+  elScore.textContent = '000000'; elCoins.textContent = '00'; elLives.textContent = '3';
+  overlay.classList.add('hidden');
+  state = 'play';
+  loadLevel(0, false);
+}
+document.getElementById('btn-start').onclick = startGame;
+
+// Ввод: касания + скольжение по D-pad + клавиатура
+function bindTouch(id, key) {
+  const el = document.getElementById(id);
+  const set = (v) => { keys[key] = v; el.classList.toggle('active', v); if (v) audio.unlock(); };
+  el.addEventListener('pointerdown', e => { e.preventDefault(); set(true); });
+  el.addEventListener('pointerup', e => { e.preventDefault(); set(false); });
+  el.addEventListener('pointercancel', () => set(false));
+  el.addEventListener('pointerleave', () => set(false));
+}
+bindTouch('btn-left', 'left');
+bindTouch('btn-right', 'right');
+bindTouch('btn-a', 'a');
+bindTouch('btn-b', 'b');
+
+window.addEventListener('keydown', e => {
+  if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
+  if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
+  if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') keys.a = true;
+  if (e.code === 'ShiftLeft' || e.code === 'KeyX') keys.b = true;
+});
+window.addEventListener('keyup', e => {
+  if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
+  if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
+  if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') keys.a = false;
+  if (e.code === 'ShiftLeft' || e.code === 'KeyX') keys.b = false;
+});
+
+function isSolid(tx, ty) {
+  if (tx < 0 || tx >= lvl.W) return true;
+  if (ty < 0) return false;
+  if (ty >= ROWS) return false;
+  const ch = lvl.g[ty][tx];
+  return ch === 'G' || ch === 'B' || ch === '?' || ch === 'U' || ch === 'H' || ch === 'P';
+}
+
+function hitBlock(tx, ty) {
+  const ch = lvl.g[ty]?.[tx];
+  if (ch === '?') {
+    lvl.g[ty][tx] = 'U';
+    const b = lvl.bonuses[`${tx},${ty}`] || 'coin';
+    if (b === 'coin') {
+      coins++; elCoins.textContent = String(coins).padStart(2, '0');
+      addScore(200, tx * TILE, ty * TILE);
+      audio.sfx('coin');
+    } else {
+      items.push({ type: b, x: tx * TILE, y: (ty - 1) * TILE, vx: b === 'flower' ? 0 : 48, vy: -40 });
+      audio.sfx('power');
+    }
+  } else if (ch === 'B') {
+    if (player.form > 0) {
+      lvl.g[ty][tx] = '.';
+      audio.sfx('brick'); addScore(50);
+      for (let i = 0; i < 4; i++) {
+        particles.push({
+          x: tx * TILE + 8, y: ty * TILE + 8,
+          vx: (i % 2 ? 75 : -75), vy: (i < 2 ? -180 : -110), rot: 0, t: 0.9
+        });
+      }
+    } else {
+      audio.sfx('stomp');
+    }
+  }
+}
+
+function hurtPlayer(fell = false) {
+  if (!fell && (player.inv > 0 || player.star > 0)) return;
+  if (!fell && player.form > 0) {
+    player.form = 0; player.h = 15; player.y += 9; player.inv = 2.0;
+    audio.sfx('hurt'); haptic('heavy');
+    return;
+  }
+  lives--; elLives.textContent = String(lives);
+  audio.sfx('hurt'); haptic('heavy');
+  if (lives <= 0) {
+    state = 'over'; audio.stopMusic();
+    ovTitle.textContent = 'GAME OVER';
+    ovSub.innerHTML = `Счёт: ${score}<br>Рекорд: <b>${hiScore}</b>`;
+    overlay.classList.remove('hidden');
+    return;
+  }
+  // Продолжение с того же места (или последней безопасной точки при падении)
+  if (fell) { player.x = player.safeX; player.y = player.safeY - 8; }
+  player.vx = 0; player.vy = -120; player.inv = 2.5;
+}
+
+function update(dt) {
+  animT += dt;
+  if (player.inv > 0) player.inv -= dt;
+  if (player.star > 0) {
+    player.star -= dt;
+    if (player.star <= 0) audio.setMusic(lvl.theme);
+  }
+  if (fireCD > 0) fireCD -= dt;
+
+  // Управление героем
+  const maxSpd = keys.b ? 148 : 108;
+  if (keys.left) { player.vx = Math.max(player.vx - 520 * dt, -maxSpd); player.dir = -1; }
+  else if (keys.right) { player.vx = Math.min(player.vx + 520 * dt, maxSpd); player.dir = 1; }
+  else player.vx *= Math.pow(0.001, dt);
+
+  if (keys.a && player.onGround) {
+    player.vy = -318; // Уверенно берёт 4.3 тайла
+    player.onGround = false;
+    audio.sfx('jump');
+  }
+  if (keys.b && player.form === 2 && fireCD <= 0 && fireballs.length < 3) {
+    fireballs.push({ x: player.x + (player.dir > 0 ? 12 : -4), y: player.y + 8, vx: player.dir * 220, vy: 20, t: 2.0 });
+    fireCD = 0.28; audio.sfx('fire');
+  }
+
+  player.vy = Math.min(player.vy + 780 * dt, 380);
+
+  // Горизонтальные столкновения
+  player.x += player.vx * dt;
+  if (player.x < 0) player.x = 0;
+  const xEdge = player.vx > 0 ? player.x + player.w : player.x;
+  const tx = Math.floor(xEdge / TILE);
+  for (let ty = Math.floor(player.y / TILE); ty <= Math.floor((player.y + player.h - 1) / TILE); ty++) {
+    if (isSolid(tx, ty)) {
+      player.x = player.vx > 0 ? tx * TILE - player.w - 0.01 : (tx + 1) * TILE + 0.01;
+      player.vx = 0;
+    }
+  }
+
+  // Вертикальные столкновения
+  player.y += player.vy * dt;
+  player.onGround = false;
+  const yEdge = player.vy > 0 ? player.y + player.h : player.y;
+  const ty = Math.floor(yEdge / TILE);
+  for (let cx = Math.floor((player.x + 1) / TILE); cx <= Math.floor((player.x + player.w - 1) / TILE); cx++) {
+    if (isSolid(cx, ty)) {
+      if (player.vy > 0) {
+        player.y = ty * TILE - player.h;
+        player.vy = 0; player.onGround = true;
+        if (lvl.g[ty][cx] === 'G' || lvl.g[ty][cx] === 'H') { player.safeX = player.x; player.safeY = player.y; }
+      } else {
+        player.y = (ty + 1) * TILE + 0.01;
+        player.vy = 0;
+        hitBlock(cx, ty);
+      }
+    }
+  }
+
+  // Движущиеся платформы
+  for (const pl of lvl.platforms) {
+    pl.x += pl.vx * dt;
+    if (pl.x < pl.minX || pl.x > pl.maxX) pl.vx *= -1;
+    const px = pl.x * TILE, py = pl.y * TILE, pw = pl.w * TILE;
+    if (player.vy >= 0 && player.x + player.w > px && player.x < px + pw &&
+        player.y + player.h >= py && player.y + player.h <= py + 8) {
+      player.y = py - player.h; player.vy = 0; player.onGround = true;
+      player.x += pl.vx * dt * TILE;
+    }
+  }
+
+  // Сбор монет на карте и проверка лавы/пропасти
+  const ptx = Math.floor((player.x + 6) / TILE), pty = Math.floor((player.y + 8) / TILE);
+  if (lvl.g[pty]?.[ptx] === 'C') {
+    lvl.g[pty][ptx] = '.';
+    coins++; elCoins.textContent = String(coins).padStart(2, '0');
+    addScore(100, ptx * TILE, pty * TILE); audio.sfx('coin');
+  }
+  if (lvl.g[Math.floor((player.y + player.h - 2) / TILE)]?.[ptx] === 'L' || player.y > ROWS * TILE + 16) {
+    hurtPlayer(true);
+  }
+
+  // Бонусы
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.type !== 'flower') {
+      it.vy = Math.min(it.vy + 600 * dt, 260);
+      it.x += it.vx * dt;
+      if (isSolid(Math.floor((it.x + (it.vx > 0 ? 15 : 0)) / TILE), Math.floor((it.y + 8) / TILE))) it.vx *= -1;
+      it.y += it.vy * dt;
+      const ity = Math.floor((it.y + 16) / TILE);
+      if (isSolid(Math.floor((it.x + 8) / TILE), ity)) { it.y = ity * TILE - 16; it.vy = it.type === 'star' ? -190 : 0; }
+    }
+    if (Math.abs(player.x - it.x) < 14 && Math.abs(player.y - it.y) < player.h) {
+      if (it.type === 'mushroom' && player.form === 0) { player.form = 1; player.y -= 9; player.h = 24; }
+      else if (it.type === 'flower') { if (player.form === 0) { player.y -= 9; player.h = 24; } player.form = 2; }
+      else if (it.type === 'star') { player.star = 9.0; audio.setMusic('star'); }
+      addScore(1000, it.x, it.y); audio.sfx('power'); items.splice(i, 1);
+    }
+  }
+
+  // Огненные шары
+  for (let i = fireballs.length - 1; i >= 0; i--) {
+    const f = fireballs[i];
+    f.t -= dt; f.vy += 600 * dt; f.x += f.vx * dt; f.y += f.vy * dt;
+    if (isSolid(Math.floor(f.x / TILE), Math.floor((f.y + 4) / TILE))) { f.vy = -170; }
+    if (f.t <= 0 || isSolid(Math.floor((f.x + 4) / TILE), Math.floor(f.y / TILE))) fireballs.splice(i, 1);
+  }
+
+  // Враги
+  for (const e of lvl.enemies) {
+    if (!e.alive) { if (e.flat > 0) e.flat -= dt; continue; }
+    if (Math.abs(e.px - player.x) > canvas.width + 64) continue;
+    if (e.type === 'flyer') {
+      e.px += e.vx * dt; e.py = e.baseY + Math.sin(animT * 3.5 + e.x) * 22;
+      if (e.px < (e.x - 5) * TILE || e.px > (e.x + 5) * TILE) e.vx *= -1;
+    } else {
+      e.vy = Math.min(e.vy + 650 * dt, 300);
+      e.px += e.vx * dt;
+      if (isSolid(Math.floor((e.px + (e.vx > 0 ? 15 : 0)) / TILE), Math.floor((e.py + 8) / TILE))) e.vx *= -1;
+      e.py += e.vy * dt;
+      const ety = Math.floor((e.py + 16) / TILE);
+      if (isSolid(Math.floor((e.px + 8) / TILE), ety)) { e.py = ety * TILE - 16; e.vy = 0; }
+    }
+    // Попадание фаерболом
+    for (let fi = fireballs.length - 1; fi >= 0; fi--) {
+      const f = fireballs[fi];
+      if (Math.abs(f.x - e.px) < 14 && Math.abs(f.y - e.py) < 14) {
+        fireballs.splice(fi, 1);
+        if (e.type !== 'beetle') { e.alive = false; addScore(200, e.px, e.py); audio.sfx('stomp'); }
+      }
+    }
+    // Столкновение с игроком
+    if (e.alive && Math.abs(player.x - e.px) < 12 && Math.abs((player.y + player.h / 2) - (e.py + 8)) < (player.h / 2 + 6)) {
+      if (player.star > 0) { e.alive = false; addScore(200, e.px, e.py); audio.sfx('stomp'); }
+      else if (player.vy > 0 && player.y + player.h - e.py < 10) {
+        player.vy = -210; audio.sfx('stomp');
+        if (e.type === 'koopa' && !e.shell) { e.shell = true; e.vx = 0; addScore(100, e.px, e.py); }
+        else if (e.shell && e.vx === 0) { e.vx = player.x < e.px ? 180 : -180; }
+        else { e.alive = false; e.flat = 0.5; addScore(200, e.px, e.py); }
+      } else {
+        hurtPlayer(false);
+      }
+    }
+  }
+
+  // Кусающие цветы в трубах (не вылезают, если игрок рядом; ждут 2.8с)
+  for (const p of piranhas) {
+    const near = Math.abs(player.x + 6 - p.x) < 26;
+    if (p.state === 'wait') {
+      p.timer -= dt;
+      if (p.timer <= 0 && !near) p.state = 'up';
+    } else if (p.state === 'up') {
+      p.offset -= 28 * dt;
+      if (p.offset <= 0) { p.offset = 0; p.state = 'hold'; p.timer = 1.2; }
+    } else if (p.state === 'hold') {
+      p.timer -= dt; if (p.timer <= 0) p.state = 'down';
+    } else if (p.state === 'down') {
+      p.offset += 28 * dt;
+      if (p.offset >= 18) { p.offset = 18; p.state = 'wait'; p.timer = 2.8; }
+    }
+    if (p.offset < 14 && Math.abs(player.x + 6 - p.x) < 11 && Math.abs((player.y + player.h) - (p.topY - 16 + p.offset + 8)) < 14) {
+      hurtPlayer(false);
+    }
+  }
+
+  // Огненные барьеры замка
+  for (const fb of lvl.firebars) {
+    fb.angle += fb.speed * dt;
+    for (let k = 1; k <= fb.len; k++) {
+      const fx = fb.x * TILE + Math.cos(fb.angle) * k * 8;
+      const fy = fb.y * TILE + Math.sin(fb.angle) * k * 8;
+      if (Math.abs(player.x + 6 - fx) < 8 && Math.abs(player.y + player.h / 2 - fy) < 10) hurtPlayer(false);
+    }
+  }
+
+  // Мини-босс 1-4
+  if (boss && boss.alive) {
+    boss.x += boss.vx * dt;
+    if (boss.x < 151 * TILE || boss.x > 163 * TILE) boss.vx *= -1;
+    for (let fi = fireballs.length - 1; fi >= 0; fi--) {
+      const f = fireballs[fi];
+      if (f.x > boss.x && f.x < boss.x + boss.w && f.y > boss.y && f.y < boss.y + boss.h) {
+        fireballs.splice(fi, 1); boss.hp--; audio.sfx('stomp');
+        if (boss.hp <= 0) { boss.alive = false; addScore(5000, boss.x, boss.y); }
+      }
+    }
+    if (Math.abs(player.x - boss.x) < 20 && Math.abs(player.y - boss.y) < 22) hurtPlayer(false);
+  }
+
+  // Частицы и всплывающие очки
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i]; p.t -= dt; p.vy += 580 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.rot += 10 * dt;
+    if (p.t <= 0) particles.splice(i, 1);
+  }
+  for (let i = texts.length - 1; i >= 0; i--) {
+    texts[i].y -= 24 * dt; texts[i].t -= dt; if (texts[i].t <= 0) texts.splice(i, 1);
+  }
+
+  // Финиш подуровня / победа
+  if (player.x >= lvl.flagX * TILE) {
+    audio.sfx('win'); addScore(2000);
+    if (lvlIdx < 3) loadLevel(lvlIdx + 1, true);
+    else {
+      state = 'win'; audio.stopMusic();
+      ovTitle.textContent = 'ПОБЕДА! МИР 1 ПРОЙДЕН';
+      ovSub.innerHTML = `Счёт: ${score}<br>Рекорд: <b>${hiScore}</b>`;
+      overlay.classList.remove('hidden');
+    }
+  }
+
+  // Камера
+  const targetCam = Math.max(0, Math.min(player.x - canvas.width * 0.35, lvl.W * TILE - canvas.width));
+  camX += (targetCam - camX) * Math.min(1, dt * 10);
+}
+
+function draw() {
+  ctx.fillStyle = lvl ? lvl.bg : '#5c94fc';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (!lvl) return;
+
+  ctx.save();
+  ctx.translate(-Math.floor(camX), 0);
+
+  // Кусающие цветы рисуются ДО труб и обрезаются по верхнему краю трубы
+  for (const p of piranhas) {
+    if (p.x < camX - 32 || p.x > camX + canvas.width + 32) continue;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(p.x - 16, p.topY - 24, 32, 24); ctx.clip();
+    ctx.drawImage(SPR.piranha, p.x - 8, p.topY - 16 + p.offset);
+    ctx.restore();
+  }
+
+  // Viewport Culling для тайлов
+  const c0 = Math.max(0, Math.floor(camX / TILE) - 1);
+  const c1 = Math.min(lvl.W - 1, Math.ceil((camX + canvas.width) / TILE) + 1);
+  for (let y = 0; y < ROWS; y++) {
+    for (let x = c0; x <= c1; x++) {
+      const ch = lvl.g[y][x];
+      if (ch === '.') continue;
+      const px = x * TILE, py = y * TILE;
+      if (ch === 'G') ctx.drawImage(SPR[`ground_${lvl.biome}`], px, py);
+      else if (ch === 'B') ctx.drawImage(SPR[`brick_${lvl.biome}`], px, py);
+      else if (ch === '?') ctx.drawImage(SPR.qblock, px, py);
+      else if (ch === 'U') ctx.drawImage(SPR.used, px, py);
+      else if (ch === 'H') ctx.drawImage(SPR.hard, px, py);
+      else if (ch === 'L') ctx.drawImage(SPR.lava, px, py);
+      else if (ch === 'C') ctx.drawImage(SPR.coin, px, py);
+      else if (ch === 'P') {
+        ctx.fillStyle = '#00a800'; ctx.fillRect(px, py, TILE, TILE);
+        ctx.fillStyle = '#7ef25a'; ctx.fillRect(px + 2, py, 4, TILE);
+        ctx.fillStyle = '#005000'; ctx.fillRect(px + 12, py, 4, TILE);
+      }
+    }
+  }
+
+  // Флагшток / Топор
+  ctx.fillStyle = '#ddd'; ctx.fillRect(lvl.flagX * TILE + 6, 3 * TILE, 3, (GROUND_Y - 3) * TILE);
+  ctx.fillStyle = lvlIdx === 3 ? '#ffd84d' : '#24b424';
+  ctx.fillRect(lvl.flagX * TILE + 9, 3 * TILE + 2, 12, 10);
+
+  // Платформы
+  ctx.fillStyle = '#f89800';
+  for (const pl of lvl.platforms) ctx.fillRect(pl.x * TILE, pl.y * TILE, pl.w * TILE, 6);
+
+  // Бонусы
+  for (const it of items) ctx.drawImage(SPR[it.type], it.x, it.y);
+
+  // Враги
+  for (const e of lvl.enemies) {
+    if (e.px < camX - 32 || e.px > camX + canvas.width + 32) continue;
+    if (!e.alive) { if (e.flat > 0) ctx.drawImage(SPR.goombaFlat, e.px, e.py); continue; }
+    const side = e.vx > 0 ? 'R' : 'L';
+    if (e.type === 'goomba') ctx.drawImage(Math.floor(animT * 6) % 2 ? SPR.goomba1 : SPR.goomba2, e.px, e.py);
+    else if (e.type === 'koopa' || e.type === 'flyer') ctx.drawImage(e.shell ? SPR.shell : SPR[`koopa_${side}`], e.px, e.py);
+    else if (e.type === 'beetle') ctx.drawImage(SPR[`beetle_${side}`], e.px, e.py);
+  }
+
+  // Огненные барьеры
+  ctx.fillStyle = '#ff6000';
+  for (const fb of lvl.firebars) {
+    for (let k = 1; k <= fb.len; k++) {
+      ctx.beginPath();
+      ctx.arc(fb.x * TILE + Math.cos(fb.angle) * k * 8, fb.y * TILE + Math.sin(fb.angle) * k * 8, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Мини-босс
+  if (boss && boss.alive) {
+    ctx.fillStyle = '#1d8a1d'; ctx.fillRect(boss.x, boss.y, boss.w, boss.h);
+    ctx.fillStyle = '#ffd84d'; ctx.fillRect(boss.x + 4, boss.y - 4, 20, 4);
+    ctx.fillStyle = '#e52521'; ctx.fillRect(boss.x + 6, boss.y + 8, 5, 5); ctx.fillRect(boss.x + 17, boss.y + 8, 5, 5);
+  }
+
+  // Фаерболы и осколки
+  ctx.fillStyle = '#ffe848';
+  for (const f of fireballs) { ctx.beginPath(); ctx.arc(f.x, f.y, 3.5, 0, Math.PI * 2); ctx.fill(); }
+  ctx.fillStyle = '#c84c0c';
+  for (const p of particles) ctx.fillRect(p.x - 3, p.y - 3, 6, 6);
+
+  // Герой
+  if (player.inv <= 0 || Math.floor(animT * 18) % 2 === 0) {
+    const pose = !player.onGround ? 'jump' : (Math.abs(player.vx) > 15 && Math.floor(animT * 10) % 2 ? 'run' : 'idle');
+    const prefix = player.form === 2 ? 'hero_f' : 'hero_s';
+    const spr = SPR[`${prefix}_${pose}_${player.dir > 0 ? 'R' : 'L'}`];
+    if (player.star > 0) ctx.filter = `hue-rotate(${Math.floor(animT * 720) % 360}deg)`;
+    ctx.drawImage(spr, player.x - 2, player.y, 16, player.h);
+    ctx.filter = 'none';
+  }
+
+  // Всплывающие очки
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 8px monospace';
+  for (const t of texts) ctx.fillText(t.txt, t.x, t.y);
+
+  ctx.restore();
+}
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (state === 'play') update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
