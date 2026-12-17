@@ -297,7 +297,7 @@ function update(dt) {
     const firstRow = Math.floor((prevY + 0.001) / TILE);
     const lastRow = Math.floor((player.y + 0.001) / TILE);
     let hitRow = -1;
-    for (let row = lastRow; row <= firstRow && hitRow < 0; row--) {
+    for (let row = firstRow; row >= lastRow && hitRow < 0; row--) {
       for (let col = leftTile; col <= rightTile; col++) {
         if (isSolid(col, row)) { hitRow = row; break; }
       }
