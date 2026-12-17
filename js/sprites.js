@@ -30,7 +30,7 @@ const HERO_SMALL = {
   idle: [
     '....RRRRR.......','...RRRRRRRRR....','...BBBFFKFF.....','..BFBFFFKFFF....',
     '..BFBBFFFKFFF...','..BBFFFFKKKK....','....FFFFFFF.....','...RRURRR.......',
-    '..RRRURRR.......'..replace('..','..').padEnd(16,'.'),
+    '..RRRURRR.......',
     '..FFRUUURFF.....','..FFFUUUFFF.....','..FFUUUUUFF.....','....UU.UU.......',
     '...BBB.BBB......','..BBBB.BBBB.....','................'
   ],
@@ -69,7 +69,7 @@ const GOOMBA_FLAT = [
 
 const KOOPA = [
   '..........GGG...','.........GWWGG..','........GWKWG...','........GWWGG...',
-  '...GGGG..GGG....'..padEnd(16,'.'),'..GGGGGG.GG.....','.GGLLGGGGGG.....','.GGLLGGGGGG.....',
+  '...GGGG..GGG....','..GGGGGG.GG.....','.GGLLGGGGGG.....','.GGLLGGGGGG.....',
   '.GGGGGGGGGG.....','..YYYYYYYY......','...YY..YY.......','..YYY..YYY......',
   '..OO....OO......','................','................','................'
 ];
