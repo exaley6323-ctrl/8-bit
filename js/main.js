@@ -259,21 +259,67 @@ function update(dt) {
     }
   }
 
-  // Вертикальные столкновения
+  // Вертикальные столкновения: swept check, чтобы не проходить сквозь тайлы
+  const prevY = player.y;
+  const prevBottom = prevY + player.h;
   player.y += player.vy * dt;
+  const nextBottom = player.y + player.h;
   player.onGround = false;
-  const yEdge = player.vy > 0 ? player.y + player.h : player.y;
-  const ty = Math.floor(yEdge / TILE);
-  for (let cx = Math.floor((player.x + 1) / TILE); cx <= Math.floor((player.x + player.w - 1) / TILE); cx++) {
-    if (isSolid(cx, ty)) {
-      if (player.vy > 0) {
-        player.y = ty * TILE - player.h;
-        player.vy = 0; player.onGround = true;
-        if (lvl.g[ty][cx] === 'G' || lvl.g[ty][cx] === 'H') { player.safeX = player.x; player.safeY = player.y; }
-      } else {
-        player.y = (ty + 1) * TILE + 0.01;
+
+  const leftTile = Math.floor((player.x + 1) / TILE);
+  const rightTile = Math.floor((player.x + player.w - 1) / TILE);
+
+  if (player.vy >= 0) {
+    // Ищем первый твёрдый ряд, пересечённый ногами героя за этот кадр.
+    const firstRow = Math.floor((prevBottom - 0.001) / TILE);
+    const lastRow = Math.floor((nextBottom + 0.001) / TILE);
+    let landedRow = -1;
+    for (let row = firstRow; row <= lastRow && landedRow < 0; row++) {
+      for (let col = leftTile; col <= rightTile; col++) {
+        if (isSolid(col, row)) { landedRow = row; break; }
+      }
+    }
+    if (landedRow >= 0) {
+      player.y = landedRow * TILE - player.h;
+      player.vy = 0;
+      player.onGround = true;
+      for (let col = leftTile; col <= rightTile; col++) {
+        const tile = lvl.g[landedRow]?.[col];
+        if (tile === 'G' || tile === 'H') {
+          player.safeX = player.x;
+          player.safeY = player.y;
+          break;
+        }
+      }
+    }
+  } else {
+    // Удар головой: проверяем пересечение верхней границы тайла.
+    const firstRow = Math.floor((prevY + 0.001) / TILE);
+    const lastRow = Math.floor((player.y + 0.001) / TILE);
+    let hitRow = -1;
+    for (let row = lastRow; row <= firstRow && hitRow < 0; row--) {
+      for (let col = leftTile; col <= rightTile; col++) {
+        if (isSolid(col, row)) { hitRow = row; break; }
+      }
+    }
+    if (hitRow >= 0) {
+      player.y = (hitRow + 1) * TILE + 0.01;
+      player.vy = 0;
+      for (let col = leftTile; col <= rightTile; col++) {
+        if (isSolid(col, hitRow)) hitBlock(col, hitRow);
+      }
+    }
+  }
+
+  // Подстраховка для точного контакта с полом при малой скорости.
+  if (!player.onGround && player.vy >= 0) {
+    const footRow = Math.floor((player.y + player.h + 0.5) / TILE);
+    for (let col = leftTile; col <= rightTile; col++) {
+      if (isSolid(col, footRow)) {
+        player.y = footRow * TILE - player.h;
         player.vy = 0;
-        hitBlock(cx, ty);
+        player.onGround = true;
+        break;
       }
     }
   }
