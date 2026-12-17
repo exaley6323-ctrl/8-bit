@@ -1,6 +1,6 @@
 import { TILE, buildSprites } from './sprites.js';
 import { audio } from './audio.js';
-import { buildLevel, ROWS, GROUND_Y } from './levels.js';
+import { buildLevel, ROWS, GROUND_Y } from './levels.js?v=2';
 
 const tg = window.Telegram?.WebApp;
 if (tg) { tg.ready(); tg.expand(); }
@@ -355,8 +355,9 @@ function update(dt) {
     pl.x += pl.vx * dt;
     if (pl.x < pl.minX || pl.x > pl.maxX) pl.vx *= -1;
     const px = pl.x * TILE, py = pl.y * TILE, pw = pl.w * TILE;
-    if (player.vy >= 0 && player.x + player.w > px && player.x < px + pw &&
-        player.y + player.h >= py && player.y + player.h <= py + 8) {
+    const overlapsPlatform = player.x + player.w > px && player.x < px + pw;
+    const crossedPlatformTop = prevBottom <= py + 2 && player.y + player.h >= py;
+    if (player.vy >= 0 && overlapsPlatform && crossedPlatformTop) {
       player.y = py - player.h; player.vy = 0; player.onGround = true;
       player.x += pl.vx * dt * TILE;
     }
