@@ -122,7 +122,7 @@ function loadLevel(i, keepForm = true) {
   items = []; fireballs = []; particles = []; texts = [];
   lvl.enemies = lvl.enemies.map(e => ({
     ...e, px: e.x * TILE, py: (e.y ?? (GROUND_Y - 1)) * TILE,
-    vx: e.type === 'flyer' ? -30 : -38, vy: 0, alive: true, shell: false, flat: 0, baseY: (e.y ?? 5) * TILE
+    vx: e.type === 'flyer' ? -30 : -38, vy: 0, alive: true, shell: false, shellBounces: 0, flat: 0, baseY: (e.y ?? 5) * TILE
   }));
   piranhas = lvl.pipes.filter(p => p.hasPiranha).map(p => ({
     x: p.x * TILE + 8, topY: p.topY * TILE, offset: 18, state: 'wait', timer: 1.5
@@ -149,15 +149,25 @@ document.getElementById('btn-start').onclick = startGame;
 function bindTouch(id, key) {
   const el = document.getElementById(id);
   const set = (v) => { keys[key] = v; el.classList.toggle('active', v); if (v) audio.unlock(); };
-  el.addEventListener('pointerdown', e => { e.preventDefault(); set(true); });
+  el.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    try { el.setPointerCapture(e.pointerId); } catch {}
+    set(true);
+  });
   el.addEventListener('pointerup', e => { e.preventDefault(); set(false); });
   el.addEventListener('pointercancel', () => set(false));
-  el.addEventListener('pointerleave', () => set(false));
+  el.addEventListener('lostpointercapture', () => set(false));
 }
 bindTouch('btn-left', 'left');
 bindTouch('btn-right', 'right');
 bindTouch('btn-a', 'a');
 bindTouch('btn-b', 'b');
+
+// Блокируем браузерные жесты масштабирования поверх игрового поля.
+for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+  document.addEventListener(type, e => e.preventDefault(), { passive: false });
+}
+document.addEventListener('dblclick', e => e.preventDefault(), { passive: false });
 
 function handleKeyDown(e) {
   const code = e.code;
@@ -436,11 +446,38 @@ function update(dt) {
       if (e.px < (e.x - 5) * TILE || e.px > (e.x + 5) * TILE) e.vx *= -1;
     } else {
       e.vy = Math.min(e.vy + 650 * dt, 300);
-      e.px += e.vx * dt;
-      if (isSolid(Math.floor((e.px + (e.vx > 0 ? 15 : 0)) / TILE), Math.floor((e.py + 8) / TILE))) e.vx *= -1;
+      const nextEnemyX = e.px + e.vx * dt;
+      const wallCol = Math.floor((nextEnemyX + (e.vx > 0 ? 15 : 0)) / TILE);
+      if (e.vx !== 0 && isSolid(wallCol, Math.floor((e.py + 8) / TILE))) {
+        if (e.shell && Math.abs(e.vx) > 0) {
+          // Панцирь отскакивает от стен, но не застревает в бесконечном цикле.
+          e.px = e.vx > 0 ? wallCol * TILE - 16 : (wallCol + 1) * TILE;
+          e.vx *= -1;
+          e.shellBounces = (e.shellBounces || 0) + 1;
+          if (e.shellBounces >= 4) e.vx = 0;
+        } else {
+          e.vx *= -1;
+        }
+      } else {
+        e.px = nextEnemyX;
+      }
       e.py += e.vy * dt;
       const ety = Math.floor((e.py + 16) / TILE);
       if (isSolid(Math.floor((e.px + 8) / TILE), ety)) { e.py = ety * TILE - 16; e.vy = 0; }
+    }
+    // Движущийся панцирь уничтожает встречных врагов.
+    if (e.alive && e.shell && Math.abs(e.vx) > 0) {
+      for (const target of lvl.enemies) {
+        if (target === e || !target.alive) continue;
+        const hit = e.px < target.px + 16 && e.px + 16 > target.px &&
+          e.py < target.py + 16 && e.py + 16 > target.py;
+        if (hit) {
+          target.alive = false;
+          target.flat = 0.5;
+          addScore(200, target.px, target.py);
+          audio.sfx('stomp');
+        }
+      }
     }
     // Попадание фаерболом
     for (let fi = fireballs.length - 1; fi >= 0; fi--) {
@@ -458,8 +495,14 @@ function update(dt) {
       else if (player.vy > 0 && player.y + player.h - e.py < 9) {
         player.y = e.py - player.h;
         player.vy = -210; audio.sfx('stomp');
-        if (e.type === 'koopa' && !e.shell) { e.shell = true; e.vx = 0; addScore(100, e.px, e.py); }
-        else if (e.shell && e.vx === 0) { e.vx = player.x < e.px ? 180 : -180; }
+        if (e.type === 'koopa' && !e.shell) {
+          e.shell = true; e.vx = 0; e.shellBounces = 0;
+          addScore(100, e.px, e.py);
+        }
+        else if (e.shell && e.vx === 0) {
+          e.vx = player.x < e.px ? 180 : -180;
+          e.shellBounces = 0;
+        }
         else { e.alive = false; e.flat = 0.5; addScore(200, e.px, e.py); }
       } else {
         hurtPlayer(false);
