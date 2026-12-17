@@ -155,6 +155,9 @@ export function buildLevel(idx) {
   platforms.push({ x: 22, y: 9.5, w: 3, minX: 20, maxX: 25, vx: 1.6 });
   platforms.push({ x: 70, y: 9, w: 3, minX: 68, maxX: 74, vx: 1.9 });
   platforms.push({ x: 126, y: 9, w: 3, minX: 124, maxX: 130, vx: 2.0 });
+  // Дополнительные платформы для двух широких лавовых разрывов.
+  platforms.push({ x: 44, y: 10.5, w: 3, minX: 42, maxX: 46, vx: 1.5 });
+  platforms.push({ x: 99, y: 10.5, w: 3, minX: 96, maxX: 102, vx: -1.6 });
 
   [30, 54, 82, 110, 136].forEach(x => enemies.push({ type: 'beetle', x }));
 
