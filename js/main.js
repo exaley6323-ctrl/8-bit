@@ -44,8 +44,26 @@ try {
 updateHiUI();
 
 function resize() {
-  const w = rotated ? window.innerHeight : window.innerWidth;
-  const h = rotated ? window.innerWidth : window.innerHeight;
+  // При CSS-повороте размеры stage задаём в пикселях из viewport,
+  // а не через 100vh/100vw: на мобильных браузерах они могут расходиться
+  // с innerWidth/innerHeight и обрезать повернутую сцену.
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const w = rotated ? vh : vw;
+  const h = rotated ? vw : vh;
+
+  if (rotated) {
+    stage.style.width = `${vh}px`;
+    stage.style.height = `${vw}px`;
+    stage.style.left = '50%';
+    stage.style.top = '50%';
+  } else {
+    stage.style.width = '100%';
+    stage.style.height = '100%';
+    stage.style.left = '0';
+    stage.style.top = '0';
+  }
+
   const scale = Math.max(1, Math.floor(h / (ROWS * TILE)));
   canvas.width = Math.ceil(w / scale);
   canvas.height = ROWS * TILE;
@@ -55,8 +73,16 @@ function toggleRotate() {
   rotated = !rotated;
   stage.classList.toggle('rot90', rotated);
   resize();
+  requestAnimationFrame(resize);
 }
 window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => {
+  setTimeout(resize, 100);
+  setTimeout(resize, 350);
+});
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', resize);
+}
 document.getElementById('btn-rot').onclick = toggleRotate;
 btnStartRot.onclick = toggleRotate;
 document.getElementById('btn-mute').onclick = (e) => {
