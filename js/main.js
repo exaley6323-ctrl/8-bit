@@ -91,7 +91,7 @@ function loadLevel(i, keepForm = true) {
   player = {
     x: 3 * TILE, y: GROUND_Y * TILE - (form > 0 ? 24 : 15), vx: 0, vy: 0,
     w: 12, h: form > 0 ? 24 : 15, dir: 1, onGround: true,
-    form, inv: 0, star: 0, safeX: 3 * TILE, safeY: GROUND_Y * TILE - (form > 0 ? 24 : 15)
+    form, inv: 0, star: 0, safeX: 3 * TILE, safeY: GROUND_Y * TILE
   };
   items = []; fireballs = []; particles = []; texts = [];
   lvl.enemies = lvl.enemies.map(e => ({
@@ -138,16 +138,16 @@ function handleKeyDown(e) {
   if (['ArrowLeft','ArrowRight','ArrowUp','Space'].includes(code)) e.preventDefault();
   if (code === 'ArrowLeft' || code === 'KeyA' || e.key === 'a') keys.left = true;
   if (code === 'ArrowRight' || code === 'KeyD' || e.key === 'd') keys.right = true;
-  if (code === 'Space' || code === 'ArrowUp' || code === 'KeyW' || e.key === 'w') keys.a = true;
-  if (code === 'ShiftLeft' || code === 'KeyX') keys.b = true;
+  if (code === 'ArrowUp' || code === 'KeyW' || e.key === 'w') keys.a = true;
+  if (code === 'Space' || code === 'ShiftLeft' || code === 'KeyX') keys.b = true;
 }
 function handleKeyUp(e) {
   const code = e.code;
   if (['ArrowLeft','ArrowRight','ArrowUp','Space'].includes(code)) e.preventDefault();
   if (code === 'ArrowLeft' || code === 'KeyA' || e.key === 'a') keys.left = false;
   if (code === 'ArrowRight' || code === 'KeyD' || e.key === 'd') keys.right = false;
-  if (code === 'Space' || code === 'ArrowUp' || code === 'KeyW' || e.key === 'w') keys.a = false;
-  if (code === 'ShiftLeft' || code === 'KeyX') keys.b = false;
+  if (code === 'ArrowUp' || code === 'KeyW' || e.key === 'w') keys.a = false;
+  if (code === 'Space' || code === 'ShiftLeft' || code === 'KeyX') keys.b = false;
   if (!keys.left && !keys.right && player) player.vx = 0;
 }
 window.addEventListener('keydown', handleKeyDown, true);
@@ -216,7 +216,13 @@ function hurtPlayer(fell = false) {
     return;
   }
   // Продолжение с того же места (или последней безопасной точки при падении)
-  if (fell) { player.x = player.safeX; player.y = player.safeY - 8; }
+  if (fell) {
+    // После падения всегда возвращаем маленькую форму; safeY хранит уровень пола (ноги героя).
+    player.form = 0;
+    player.h = 15;
+    player.x = player.safeX;
+    player.y = player.safeY - player.h - 8;
+  }
   player.vx = 0; player.vy = -120; player.inv = 2.5;
 }
 
@@ -247,17 +253,37 @@ function update(dt) {
 
   player.vy = Math.min(player.vy + 780 * dt, 380);
 
-  // Горизонтальные столкновения
-  player.x += player.vx * dt;
-  if (player.x < 0) player.x = 0;
-  const xEdge = player.vx > 0 ? player.x + player.w : player.x;
-  const tx = Math.floor(xEdge / TILE);
-  for (let ty = Math.floor(player.y / TILE); ty <= Math.floor((player.y + player.h - 1) / TILE); ty++) {
-    if (isSolid(tx, ty)) {
-      player.x = player.vx > 0 ? tx * TILE - player.w - 0.01 : (tx + 1) * TILE + 0.01;
-      player.vx = 0;
+  // Горизонтальные столкновения: проверяем все пересечённые колонки,
+  // а не только конечную кромку. Это исключает проскальзывание сквозь трубы.
+  const prevX = player.x;
+  const nextX = player.x + player.vx * dt;
+  const topTile = Math.floor((player.y + 1) / TILE);
+  const bottomTile = Math.floor((player.y + player.h - 1) / TILE);
+  if (player.vx > 0) {
+    const firstCol = Math.floor((prevX + player.w - 0.001) / TILE);
+    const lastCol = Math.floor((nextX + player.w - 0.001) / TILE);
+    let blockCol = -1;
+    for (let col = firstCol; col <= lastCol && blockCol < 0; col++) {
+      for (let row = topTile; row <= bottomTile; row++) {
+        if (isSolid(col, row)) { blockCol = col; break; }
+      }
     }
+    player.x = blockCol >= 0 ? blockCol * TILE - player.w - 0.01 : nextX;
+  } else if (player.vx < 0) {
+    const firstCol = Math.floor((prevX + 0.001) / TILE);
+    const lastCol = Math.floor((nextX + 0.001) / TILE);
+    let blockCol = -1;
+    for (let col = firstCol; col >= lastCol && blockCol < 0; col--) {
+      for (let row = topTile; row <= bottomTile; row++) {
+        if (isSolid(col, row)) { blockCol = col; break; }
+      }
+    }
+    player.x = blockCol >= 0 ? (blockCol + 1) * TILE + 0.01 : nextX;
+  } else {
+    player.x = nextX;
   }
+  if (player.x < 0) player.x = 0;
+  if (player.vx !== 0 && player.x !== nextX) player.vx = 0;
 
   // Вертикальные столкновения: swept check, чтобы не проходить сквозь тайлы
   const prevY = player.y;
@@ -287,7 +313,7 @@ function update(dt) {
         const tile = lvl.g[landedRow]?.[col];
         if (tile === 'G' || tile === 'H') {
           player.safeX = player.x;
-          player.safeY = player.y;
+          player.safeY = player.y + player.h;
           break;
         }
       }
